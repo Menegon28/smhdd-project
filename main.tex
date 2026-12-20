@@ -1,24 +1,22 @@
 \documentclass[10pt, a4paper, twocolumn]{article}
 
-\usepackage[utf8]{inputenc}    
 \usepackage[T1]{fontenc}       
+\usepackage{lmodern}            % vector fonts (otherwise T1 text uses blurry bitmap fonts)
 \usepackage[english]{babel}
 \usepackage{amsmath, amssymb}  
 \usepackage{graphicx}          
-\usepackage{hyperref}          
 \usepackage{booktabs}          
-\usepackage{lipsum}
-\usepackage{float}
 \usepackage{subcaption}
 \usepackage{tabularx}
 
 \usepackage[margin=2cm]{geometry} 
+\usepackage{hyperref}            % load last
 
-\title{\textbf{Title Name of The Project}}
+\title{\textbf{Group and Spatial Penalties for Day-Ahead Regional Wind Power Forecasting}}
 \author{
   Gabriel Froli \\ \textit{Student ID 2183391}
   \and
-  Member 2 Name \\ \textit{Student ID 67890}
+  Nicola Menegon \\ \textit{Student ID 2196591}
   \and
   Member 3 Name \\ \textit{Student ID 54321}
 }
@@ -36,44 +34,78 @@ In this report, we analyze a synthetic renewable energy forecasting dataset (pho
 
 % 1. INTRODUCTION AND RESEARCH QUESTION
 \section{Introduction and Research Question}
-TO COMPLETE.....\\
-Forecasting renewable energy generation relies on numerous meteorological variables recorded across wide geographical grids, resulting in high-dimensional problems characterized by strong spatial and temporal collinearity.
+Wind power output depends on the weather, so grid operators and energy traders rely on forecasts of it. A common setting is the day-ahead forecast: the numerical weather prediction (NWP) run of midnight is used to predict the power output of the following day, $24$ to $47$ hours ahead. Statistical models translate the NWP forecasts into power. In this report we forecast the \emph{regional} output of a set of wind power plants in Germany rather than the output of a single plant. The response $y_t$ is the hourly capacity factor of the whole set of plants, i.e.\ their total power divided by their total nominal power.
 
-\textbf{Research Question:} \textit{To what extent does incorporating the spatial topology of the sensor network via structured penalization methods (Fused Lasso) improve predictive accuracy and model interpretability compared to standard variable selection approaches (Lasso, SCAD) when estimating energy production $Y$?}
+The data are the synthetic wind power data of Vogt, Schreiber and Sick \cite{vogt2022}. For each of the $252$ plants we use, the NWP model provides $17$ meteorological variables at the closest grid point (wind components at two heights and three time lags, temperature, humidity, pressure and solar radiation). Stacking the variables of all plants gives $4284$ predictors for $n = 8545$ training hours. The Graph Fused Lasso and the group lasso models also use the wind speed of each plant, derived in Section~\ref{sec:preproc}, i.e.\ $18$ variables per plant and $p = 4536$ plant-level predictors. The problem is high-dimensional even though $p < n$, for two reasons. First, the predictors are strongly collinear: the six zonal wind columns of a plant are almost identical (median pairwise correlation $0.96$), and the wind speeds of neighbouring plants have a median Spearman correlation of $0.887$ (Section~\ref{sec:spatial}). Ordinary least squares is therefore unstable. Second, most predictors are expected to be redundant, so the question of which plants and which variables are needed to forecast the regional output is of interest in itself.
+
+The predictors also have a known structure, which standard sparse methods ignore. They are grouped by plant, and the plants lie on a map, where neighbouring plants receive similar forecasts. We use penalised linear regression and compare three families of penalties:
+\begin{itemize}
+    \item penalties that treat each predictor separately: the lasso, ridge regression and SCAD;
+    \item penalties that use the grouping by plant: the group lasso, which selects or removes all the variables of a plant together, and the sparse group lasso \cite{simon2013}, which also allows sparsity inside a plant and extends the methods seen in the course, following the textbook  \cite{hastie2015};
+    \item a penalty that uses the spatial position of the plants: the Graph Fused Lasso, which shrinks the coefficients of neighbouring plants towards each other on a nearest-neighbour graph.
+\end{itemize}
+All models are tuned by block cross-validation on contiguous periods of the training year and evaluated on the test period defined by the data providers, from December 2019 to June 2020. The physical forecast supplied with the data is the benchmark.
+
+\textbf{Research Question:} \textit{To what extent does using the structure of the plant network, either the grouping of the predictors by plant (group lasso, sparse group lasso) or the spatial graph of the plants (Graph Fused Lasso), improve the predictive accuracy and the interpretability of penalised regression models of the regional wind power output, compared with penalties that select single predictors (lasso, SCAD)?}
+
+Section~\ref{sec:data} describes the data, the pre-processing and the main features of the data set. Section~\ref{sec:methods} presents the methods and Section~\ref{sec:results} the results. Section~\ref{sec:conclusions} summarises the conclusions.
 
 % 2. DATASET AND PRE-PROCESSING
-\section{Dataset and Pre-processing}
+\section{Dataset and Pre-processing}\label{sec:data}
 
 \subsection{Data Source and Structure}
-TO COMPLETE...\\
-The data used in this study are obtained from the public \textit{Synthetic Photovoltaic and Wind Power Forecasting Data} dataset \cite{vogt2022}, retrieved from its official repository. The dataset comprises hourly time series of normalized energy production ($Y$, the response variable) alongside numerical weather predictions ($X$, the predictor matrix of dimension $n \times p$), including wind speed at multiple altitudes, solar irradiance, temperature, and atmospheric pressure measured across a spatial grid of stations.
-In questa parte metterei la descrizione del dataset e di tutti i suoi 17 predictors per ogni plant..
+The data come from the \textit{Synthetic Photovoltaic and Wind Power Forecasting Data} set of Vogt, Schreiber and Sick \cite{vogt2022}, which we downloaded from the research data repository of the University of Kassel \cite{daks2022} (file \texttt{DAF\_ICON\_Synthetic\_Wind\_Power.zip}). We use only the wind power part, which describes virtual wind power plants at the sites of German weather stations ($272$ plants are listed in the metadata file). The series are hourly and run from 8 December 2018 to 1 June 2020, with $12840$ hourly time stamps; seven whole days are missing for all plants.
 
-\subsection{Data Pre-processing}
-TO COMPLETE...\\
-Prior to exploratory analysis and modeling, the raw files underwent a cleaning and alignment pipeline:
+For each plant the data set has three components.
 \begin{itemize}
-    \item \textbf{Temporal alignment:} We merged the \texttt{train.csv} records with the hourly meteorological forecasts, reconstructing unique timestamps by combining the \textit{date} and \textit{hors} fields.
-    \item \textbf{Missing values and scaling:} Potential anomalies and missing entries were inspected and imputed; all covariates $X$ were standardized (zero mean and unit variance) before applying regularization penalties.
+    \item \textbf{Target.} The column \texttt{pw} is the synthetic power output, divided by the nominal power of the plant, so that $\texttt{pw} \in [0,1]$. It is obtained from real wind speed measurements of the German weather service: the measured wind is converted into power with the manufacturer's power curve of the turbine. The weather forecasts are not used to build the target, so the error of a forecast based on them is comparable to the error on real power data.
+    \item \textbf{Inputs.} Day-ahead numerical weather prediction (NWP) forecasts of the ICON-EU model at the grid point closest to the plant. They come from the 00:00~UTC run of the previous day, with forecast horizons from $24$ to $47$ hours (\texttt{nwp\_fcst\_horiz\_hours}). Each plant has the $17$ meteorological variables of Table~\ref{tab:variables}.
+    \item \textbf{Baseline and metadata.} The column \texttt{icon\_eu\_daf\_pc\_baseline} applies the same power curve to the ICON-EU wind forecasts and is the physical benchmark. The file \texttt{meta.csv} gives the coordinates, turbine type, hub height ($45$--$149$~m), rotor diameter and nominal power ($800$--$7580$~kW) of each plant.
 \end{itemize}
+The authors flag the hours from 1 December 2019 onwards as test set, and we keep this split.
 
-\subsection{Descriptive Analysis and Data Peculiarities}
-\subsubsection{Dataset Overview and Problem Formulation}
-The Dataset of our analysis derived from the \textit{DAF ICON Synthetic Wind Power} benchmark, which combines hourly numerical weather prediction forecasts with synthetic wind power generation across Germany.\\
-Each observation corresponds to a specific hourly timestamp $t$, while the design matrix $X$ collects the day-ahead meteorological forecasts (issued 24 to 47 hours in advance) across $252$ wind power plants selected for data completeness.
-
-After merging the station-level files and imputing rare missing predictor entries using training-set column means (preventing any data leakage), the final dataset comprises $4284$ station specific weather predictors ($17$ meteorological variables across $252$ stations) plus the forecast horizon (\texttt{nwp\_fcst\_horiz\_hours}). The response variable $y_t \in [0, 1]$ represents the hourly regional capacity factor, computed as the nominal-capacity-weighted average of individual plant outputs:
-\begin{equation}
-    y_t = \frac{\sum_{i \in \mathcal{S}_t} w_i \, \text{pw}_{i,t}}{\sum_{i \in \mathcal{S}_t} w_i},
-\end{equation}
-where $w_i$ denotes the nominal power capacity (in kW) of plant $i$ and $\mathcal{S}_t$ is the set of active stations at hour $t$. Alongside $y_t$, we retain \texttt{y\_baseline}, the corresponding weighted average of the deterministic physical baseline forecasts, strictly as an external benchmark for model evaluation (excluding all individual baseline columns from $X$).
-
-Table~\ref{tab:dataset_overview} summarizes the main structural characteristics of the dataset.
-
-\begin{table}[H]
+\begin{table}
     \centering
-    \caption{Main characteristics of the dataset.}
-    \label{tab:dataset_overview}
+    \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{llc}
+        \toprule
+        \textbf{Variable} & \textbf{Description} & \textbf{Unit} \\
+        \midrule
+        \texttt{T\_HAG\_2\_M} & Air temperature at 2~m & K \\
+        \texttt{RELHUM\_HAG\_2\_M} & Relative humidity at 2~m & \% \\
+        \texttt{PS\_SFC\_0\_M} & Surface pressure & Pa \\
+        \texttt{ASWDIFDS\_SFC\_0\_M} & Diffuse solar radiation at the surface & W/m$^2$ \\
+        \texttt{ASWDIRS\_SFC\_0\_M} & Direct solar radiation at the surface & W/m$^2$ \\
+        \texttt{U\_GVL\_58\_HL} (3 lags) & Zonal wind at about 100~m & m/s \\
+        \texttt{V\_GVL\_58\_HL} (3 lags) & Meridional wind at about 100~m & m/s \\
+        \texttt{U\_GVL\_60\_HL} (3 lags) & Zonal wind at about 10~m & m/s \\
+        \texttt{V\_GVL\_60\_HL} (3 lags) & Meridional wind at about 10~m & m/s \\
+        \bottomrule
+    \end{tabular}%
+    }
+    \caption{The $17$ meteorological variables available for each plant. The wind components are given at the forecast hour and with lags of $-1$~h and $+1$~h (suffixes \texttt{\_m1} and \texttt{\_p1}).}
+    \label{tab:variables}
+\end{table}
+
+\subsection{Data Pre-processing}\label{sec:preproc}
+The raw files were turned into a single hourly data set with the following steps.
+\begin{enumerate}
+    \item \textbf{Plant selection.} We keep the plants with at least $12000$ of the $12840$ possible hours, i.e.\ $252$ of the $272$ plants. Of the $20$ plants dropped, $8$ have fewer than $5000$ hours.
+    \item \textbf{Merging.} For each plant the input and target files are joined on the timestamp, and every variable is renamed as \texttt{<variable>\_<plant id>}. The $252$ plant tables are then merged on the timestamp, the test flag and the forecast horizon, keeping all hours. The result has one row per hour.
+    \item \textbf{Response.} The regional response $y_t \in [0,1]$ is the hourly capacity factor of the plants available at hour $t$, i.e.\ the mean of \texttt{pw} weighted by nominal power:
+    \begin{equation}
+        y_t = \frac{\sum_{i \in \mathcal{S}_t} w_i \, \texttt{pw}_{i,t}}{\sum_{i \in \mathcal{S}_t} w_i},
+    \end{equation}
+    where $w_i$ is the nominal power (kW) of plant $i$ and $\mathcal{S}_t$ the set of plants available at hour $t$. \texttt{y\_baseline} is the same mean of the physical baseline and is used only as a benchmark. After this step the plant-level \texttt{pw} columns are removed, because they define the response. The plant-level baseline columns are not used as predictors.
+    \item \textbf{Train/test split.} Following the test flag, the training set has $8545$ hours (8 December 2018 to 1 December 2019) and the test set $4295$ hours (1 December 2019 to 1 June 2020).
+    \item \textbf{Missing values.} When a plant has no record for an hour, its predictors are missing; this happens for about $0.7\%$ of the data points. Each missing value is replaced by the training mean of its column, in both sets, so that no information from the test set enters the imputation. Strictly speaking, during cross-validation the imputation should be repeated inside each fold, using only that fold's training part. We keep the single imputation with the overall training means, because with so little missing data, the per-fold means would be practically the same as the overall ones, so the resulting leakage is negligible.
+    \item \textbf{Wind speed.} Section~\ref{sec:windspeed} shows that power depends on the wind speed rather than on its signed components. For the Graph Fused Lasso and the group lasso models we add, for each plant, the wind speed at about 100~m, $\texttt{WS\_58\_HL} = \sqrt{U^2 + V^2}$ computed from \texttt{U\_GVL\_58\_HL} and \texttt{V\_GVL\_58\_HL}.
+    \item \textbf{Standardisation.} Before fitting a penalised model the predictors are standardised to zero mean and unit variance with the training statistics, and the same transformation is applied to the test set.
+\end{enumerate}
+Table~\ref{tab:dataset_overview} summarises the final data set.
+
+\begin{table}
+    \centering
     \begin{tabularx}{\columnwidth}{l >{\raggedright\arraybackslash}X}
         \toprule
         \textbf{Quantity} & \textbf{Value} \\
@@ -82,20 +114,23 @@ Table~\ref{tab:dataset_overview} summarizes the main structural characteristics 
         Test observations & 4295 \\
         Wind power plants & 252 \\
         Meteorological variable types & 17 \\
-        Station-specific weather predictors & 4284 \\
+        Plant-specific weather predictors & 4284 \\
         Training period & 2018-12-08 to 2019-12-01 \\
+        Test period & 2019-12-01 to 2020-06-01 \\
         \bottomrule
     \end{tabularx}
+    \caption{Main characteristics of the final data set.}
+    \label{tab:dataset_overview}
 \end{table}
 
+
+\subsection{Descriptive Analysis and Data Peculiarities}
 \subsubsection{Regional Power Response and Baseline Comparison}
 
-Before fitting penalized regression models, we inspect the empirical distribution of the regional wind power response $y$ and compare it against the physical baseline \texttt{y\_baseline} on the training set. Table~\ref{tab:response_summary} reports the main summary statistics.
+Table~\ref{tab:response_summary} summarises the response $y$ and the physical baseline \texttt{y\_baseline} on the training set.
 
-\begin{table}[H]
+\begin{table}
     \centering
-    \caption{Summary statistics of the regional power response ($y$) and its physical baseline (\texttt{y\_baseline}) on the training set.}
-    \label{tab:response_summary}
     \setlength{\tabcolsep}{3pt}
     \resizebox{\columnwidth}{!}{%
     \begin{tabular}{lrrrrrrrr}
@@ -107,192 +142,135 @@ Before fitting penalized regression models, we inspect the empirical distributio
         \bottomrule
     \end{tabular}%
     }
+    \caption{Summary statistics of the regional power response ($y$) and its physical baseline (\texttt{y\_baseline}) on the training set.}
+    \label{tab:response_summary}
 \end{table}
 
-As shown in Table~\ref{tab:response_summary}, the observed regional wind power exhibits a pronounced right-skewed distribution: the mean capacity factor is $0.169$, noticeably higher than the median of $0.122$, with an interquartile range spanning from $0.074$ to $0.214$ and a maximum peak of $0.872$. Notably, the deterministic physical model (\texttt{y\_baseline}) systematically overestimates actual generation across the distribution, displaying a higher mean ($0.221$ vs.\ $0.169$), higher dispersion ($\text{sd} = 0.199$ vs.\ $0.141$), and an upper quartile of $0.289$. This positive bias motivates the use of high-dimensional statistical regression to recalibrate weather forecasts into more accurate regional power predictions.
+The baseline overestimates the observed output: its mean is $0.221$ against $0.169$ and its standard deviation $0.199$ against $0.141$. This bias motivates a statistical model that maps the weather forecasts directly to regional power.
 
-
-\begin{figure}[H]
+\begin{figure}
     \centering
-    \begin{minipage}[b]{0.56\columnwidth}
-        \centering
-        \includegraphics[width=\linewidth]{Exploratory Analysis/response-distribution-1.pdf}
-        \vspace{1pt}
-        {\scriptsize (a) Histogram and density.}
-    \end{minipage}
-    \hfill
-    \begin{minipage}[b]{0.41\columnwidth}
-        \centering
-        \includegraphics[width=\linewidth]{Exploratory Analysis/response-boxplot-1.pdf}
-        \vspace{1pt}
-        {\scriptsize (b) Boxplot of $y$.}
-    \end{minipage}
-    \caption{Empirical distribution of the hourly regional wind power response ($y$) on the training set.}
+    \includegraphics[width=\columnwidth]{Exploratory Analysis/response_distribution.pdf}
+    \caption{Empirical distribution of the hourly regional wind power response ($y$) on the training set: histogram with kernel density estimate.}
     \label{fig:y_dist}
 \end{figure}
 
-Figure~\ref{fig:y_dist} illustrates the empirical distribution of the regional wind power response $y$ across the $8545$ training hours. Both the histogram with kernel density overlay (Figure~\ref{fig:y_dist}a) and the boxplot (Figure~\ref{fig:y_dist}b) reveal a strong positive skewness: the vast majority of hourly observations are concentrated at low generation levels, with a sharp mode around $0.08$ and a median of $0.122$, substantially lower than the sample mean of $0.169$. The interquartile range spans from $0.074$ to $0.214$, indicating that for half of the year the German wind fleet operates below $21.4\%$ of its nominal capacity. Finally, the long right tail and the dense cluster of upper-tail points extending above $0.42$ up to a maximum of $0.872$ do not represent measurement errors, but rather infrequent, high-intensity wind storms affecting large portions of the country simultaneously.
+The distribution of $y$ is strongly right-skewed (Figure~\ref{fig:y_dist}): the mode is around $0.08$ and the median of $0.122$ is well below the mean of $0.169$. In three quarters of the hours the fleet produces less than $21.4\%$ of its nominal capacity, and in one quarter less than $7.4\%$. The long right tail, up to $0.872$, is not due to measurement errors but to infrequent storms that affect large parts of the country at the same time.
 
-\begin{figure}[H]
+\begin{figure}
     \centering
-    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/baseline-plot-1.pdf}
+    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/baseline_scatter.pdf}
     \caption{Observed regional wind power ($y$) against the deterministic baseline (\texttt{y\_baseline}). The dashed line represents the $y = x$ identity line, while the solid blue line indicates the OLS linear fit.}
     \label{fig:baseline_scatter}
 \end{figure}
 
-Figure~\ref{fig:baseline_scatter} compares the observed regional wind power $y$ against the physical baseline forecast (\texttt{y\_baseline}). Although the two variables exhibit a strong positive linear association, almost the entire point cloud lies systematically below the dashed identity line. This pattern confirms a persistent positive bias in the deterministic physical model, which tends to overpredict actual power output across the entire range, with the discrepancy that becomes wider at higher capacity factors.
+In Figure~\ref{fig:baseline_scatter}, $y$ and the baseline are strongly associated, but almost all points lie below the identity line, and the gap grows with the power level.
 
-
-\begin{figure}[H]
+\begin{figure}
     \centering
-    \begin{minipage}[b]{0.51\columnwidth}
-        \centering
-        \includegraphics[width=\linewidth]{Exploratory Analysis/response-time-1.pdf}
-        \vspace{1pt}
-        {\scriptsize (a) Hourly evolution.}
-    \end{minipage}
-    \hfill
-    \begin{minipage}[b]{0.46\columnwidth}
-        \centering
-        \includegraphics[width=\linewidth]{Exploratory Analysis/response-month-1.pdf}
-        \vspace{1pt}
-        {\scriptsize (b) Monthly distribution.}
-    \end{minipage}
-    \caption{Temporal evolution of regional wind power ($y$): hourly time series comparison with the physical baseline (left) and monthly boxplots on the training set (right).}
+    \includegraphics[width=\columnwidth]{Exploratory Analysis/response_time.pdf}\\
+    {\small (a) Hourly evolution.}\\[6pt]
+    \includegraphics[width=\columnwidth]{Exploratory Analysis/response_month.pdf}\\
+    {\small (b) Monthly distribution.}
+    \caption{Temporal evolution of regional wind power ($y$): hourly time series compared with the physical baseline (a) and monthly boxplots on the training set (b).}
     \label{fig:temporal_evolution}
 \end{figure}
 
-Figure~\ref{fig:temporal_evolution} shows the temporal dynamics and seasonal patterns of regional wind power. The hourly time series (Figure~\ref{fig:temporal_evolution}a) shows high high-frequency volatility, with both $y$ and \texttt{y\_baseline} closely synchronized during weather events, though the physical baseline (dashed red) persistently overpredicts actual output (solid cyan) during the peak periods. 
+The hourly series (Figure~\ref{fig:temporal_evolution}a) is very volatile: the baseline follows the weather events closely but overestimates the peaks. The monthly boxplots (Figure~\ref{fig:temporal_evolution}b) show a clear seasonal cycle. In December, January and March the medians are around $0.18$--$0.25$ and the maxima near $0.85$, while from June to August the medians are below $0.10$ and the variability is much lower.
 
-On the other hand, the monthly boxplots (Figure~\ref{fig:temporal_evolution}b) reveal a pronounced seasonal cycle: wind generation is substantially higher, more dispersed, and subject to severe weather peaks during winter and early spring (December, January, and March, with medians around $0.18$--$0.25$ and maxima near $0.85$). Conversely, summer months (from June to August) experience calm conditions with medians below $0.10$ and much lower variability, showing a clear seasonal pattern in wind power production.
+\subsubsection{Meteorological Predictors and Collinearity Structure}\label{sec:collinearity}
 
+We now examine the $17$ meteorological variables of Table~\ref{tab:variables}, pooled across the $252$ plants and $8545$ training hours. The lagged wind components are the same series shifted by one hour, so their marginal distributions are practically identical to those of the unlagged ones, and Figure~\ref{fig:predictors_hist} shows only the $9$ distinct variables.
 
-\subsubsection{Meteorological Predictors and Collinearity Structure}
-
-To understand the scale, variability, and dependence structure of the explanatory variables, we examine the $17$ meteorological predictor types pooled across all $252$ plants and $8545$ training hours. These features measures surface solar radiation (\texttt{ASWDIFDS}, \texttt{ASWDIRS}), surface pressure (\texttt{PS}), near-surface relative humidity (\texttt{RELHUM}) and temperature (\texttt{T}), as well as zonal (\texttt{U\_GVL}) and meridional (\texttt{V\_GVL}) wind components measured at two vertical levels (\texttt{58\_HL} near hub height and \texttt{60\_HL} near the surface) across three consecutive hourly offsets (\texttt{\_m1}, \texttt{t}, and \texttt{\_p1}). Table~\ref{tab:predictors_summary} summarizes the main descriptive statistics for each variable type.
-
-\begin{table}[H]
+\begin{figure}
     \centering
-    \caption{Summary statistics of the 17 meteorological predictor types across all 252 plants and 8545 training hours ($n = 2.153.340$ per feature).}
-    \label{tab:predictors_summary}
-    \setlength{\tabcolsep}{3.5pt}
-    \resizebox{\columnwidth}{!}{%
-    \begin{tabular}{lrrrrrrr}
-        \toprule
-        \textbf{Feature} & \textbf{mean} & \textbf{sd} & \textbf{min} & \textbf{q25} & \textbf{median} & \textbf{q75} & \textbf{max} \\
-        \midrule
-        \texttt{ASWDIFDS\_SFC\_0\_M} & 58.392 & 31.863 & 1.473 & 31.493 & 55.849 & 81.964 & 175.627 \\
-        \texttt{ASWDIRS\_SFC\_0\_M}  & 82.932 & 77.371 & 0.000 & 15.891 & 57.914 & 137.869 & 343.573 \\
-        \texttt{PS\_SFC\_0\_M}       & 98178.270 & 3179.004 & 81463.180 & 96294.898 & 98679.143 & 100657.251 & 104662.051 \\
-        \texttt{RELHUM\_HAG\_2\_M}   & 76.736 & 16.033 & 9.665 & 67.475 & 80.685 & 89.304 & 100.001 \\
-        \texttt{T\_HAG\_2\_M}        & 283.444 & 7.587 & 255.754 & 277.699 & 282.878 & 288.857 & 313.135 \\
-        \midrule
-        \texttt{U\_GVL\_58\_HL}      & 1.861 & 4.971 & -19.827 & -1.313 & 1.409 & 5.131 & 25.638 \\
-        \texttt{U\_GVL\_58\_HL\_m1}  & 1.860 & 4.971 & -19.827 & -1.313 & 1.407 & 5.130 & 25.638 \\
-        \texttt{U\_GVL\_58\_HL\_p1}  & 1.862 & 4.972 & -19.827 & -1.312 & 1.410 & 5.130 & 25.638 \\
-        \texttt{U\_GVL\_60\_HL}      & 1.021 & 2.958 & -16.100 & -0.798 & 0.673 & 2.735 & 19.404 \\
-        \texttt{U\_GVL\_60\_HL\_m1}  & 1.021 & 2.958 & -16.100 & -0.798 & 0.672 & 2.734 & 19.404 \\
-        \texttt{U\_GVL\_60\_HL\_p1}  & 1.022 & 2.959 & -16.100 & -0.798 & 0.673 & 2.736 & 19.404 \\
-        \midrule
-        \texttt{V\_GVL\_58\_HL}      & 0.779 & 3.912 & -24.360 & -1.568 & 0.572 & 2.969 & 22.214 \\
-        \texttt{V\_GVL\_58\_HL\_m1}  & 0.781 & 3.912 & -24.360 & -1.565 & 0.574 & 2.969 & 22.214 \\
-        \texttt{V\_GVL\_58\_HL\_p1}  & 0.776 & 3.913 & -24.360 & -1.572 & 0.570 & 2.969 & 22.214 \\
-        \texttt{V\_GVL\_60\_HL}      & 0.418 & 2.311 & -18.903 & -0.895 & 0.391 & 1.624 & 17.657 \\
-        \texttt{V\_GVL\_60\_HL\_m1}  & 0.419 & 2.311 & -18.903 & -0.893 & 0.392 & 1.624 & 17.657 \\
-        \texttt{V\_GVL\_60\_HL\_p1}  & 0.417 & 2.311 & -18.903 & -0.897 & 0.390 & 1.624 & 17.657 \\
-        \bottomrule
-    \end{tabular}%
-    }
-\end{table}
-
-
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\columnwidth]{Exploratory Analysis/feature-histograms-1.pdf}
-    \caption{Histograms of the 17 meteorological predictor types pooled across all 252 plants and 8545 training hours ($n = 2.153.340$ per variable).}
+    \includegraphics[width=\columnwidth]{Exploratory Analysis/predictor_histograms.pdf}
+    \caption{Histograms of the $9$ distinct meteorological variables, pooled across the $252$ plants and $8545$ training hours (the lagged wind components are omitted, since their distributions are practically identical to the unlagged ones). Each histogram is drawn from a random subsample of $20{,}000$ of the $2{,}153{,}340$ pooled plant-hours ($252 \times 8545$).}
     \label{fig:predictors_hist}
 \end{figure}
 
- Both solar radiation features are right-skewed, even if with different shapes: direct radiation (\texttt{ASWDIRS}) exhibits a sharp spike at zero due to nighttime and overcast hours, while diffuse radiation (\texttt{ASWDIFDS}) is more spread out between $20$ and $80~\text{W/m}^2$ (with a minor bump around its mean of $58.4$ caused by mean imputation). On the other hand, relative humidity (\texttt{RELHUM}) and surface pressure (\texttt{PS}) are both left-skewed. Temperature (\texttt{T}) is approximately symmetric with a slight bimodal shape reflecting winter and summer regimes. Finally, all zonal (\texttt{U}) and meridional (\texttt{V}) windy components are concentrated and approximately symmetric around values slightly above zero. These variables represent signed directional velocities rather than scalar wind speed and so calm or low-wind hours cluster near zero, while positive and negative values balance out across opposite wind directions (with a slight positive shift reflecting the prevailing westerly and south-westerly winds over Germany). Moreover, their distributions remain virtually identical across time lags (\texttt{\_m1}, \texttt{t}, \texttt{\_p1}) and show wider dispersion at the higher vertical level (\texttt{58\_HL}) than closer to the ground (\texttt{60\_HL}).
+Pooling across plants mixes differences between sites with variation over time. Both radiation variables are right-skewed: direct radiation (\texttt{ASWDIRS}) is concentrated near zero with a long right tail, while diffuse radiation (\texttt{ASWDIFDS}) is spread between $20$ and $80~\text{W/m}^2$, with a small bump at its mean of $58.4$ caused by mean imputation. Relative humidity (\texttt{RELHUM}) is left-skewed. Surface pressure (\texttt{PS}) is also left-skewed, mainly because of differences in elevation between the sites: weather moves the surface pressure by a few kPa, while the lowest values, about $81{,}500$~Pa, correspond to roughly $1800$~m in the standard atmosphere. Temperature (\texttt{T}) is approximately symmetric, with a slight bimodality from the winter and summer regimes. The wind components are signed velocities, approximately symmetric around values slightly above zero because of the prevailing westerly and south-westerly winds, and more dispersed at hub height (\texttt{58\_HL}) than near the surface (\texttt{60\_HL}). The variables are on very different scales, from a few m/s to about $10^5$~Pa, so the predictors are standardised before fitting (Section~\ref{sec:preproc}).
 
-
-\begin{figure}[H]
+\begin{figure}
     \centering
-    \includegraphics[width=0.8\columnwidth]{Exploratory Analysis/feature-correlations-1.pdf}
-    \caption{Correlation matrix of the 17 regional meteorological predictors averaged across plants.}
+    \includegraphics[width=0.8\columnwidth]{Exploratory Analysis/predictor_correlations.pdf}
+    \caption{Spearman correlation matrix of the 17 meteorological predictors averaged across plants.}
     \label{fig:predictors_corr}
 \end{figure}
 
-Figure~\ref{fig:predictors_corr} shows the pairwise correlations among the 17 regional weather predictors. The most striking feature is the presence of two large blocks with correlations close to $1$: all six zonal wind variables (\texttt{U\_GVL}) are strongly correlated with one another across both vertical levels (\texttt{58\_HL} and \texttt{60\_HL}) and time lags (\texttt{\_m1}, \texttt{t}, \texttt{\_p1}), and the same holds for the six meridional wind variables (\texttt{V\_GVL}). Conversely, the \texttt{U} and \texttt{V} blocks are almost uncorrelated with each other, reflecting their orthogonal directions. Among the remaining atmospheric variables, diffuse and direct solar radiation (\texttt{ASWDIFDS} and \texttt{ASWDIRS}) are positively correlated with temperature (\texttt{T\_HAG\_2\_M}) and negatively correlated with relative humidity (\texttt{RELHUM\_HAG\_2\_M}). So the severe multicollinearity within the wind-component groups motivates the use of regularized regression models rather than OLS model.
+Figure~\ref{fig:predictors_corr} shows the Spearman correlations among the $17$ predictors averaged across plants. The six zonal components (\texttt{U\_GVL}) form a block with correlations close to $1$ across both heights and all lags, and so do the six meridional components (\texttt{V\_GVL}), while the two blocks are almost uncorrelated with each other. Radiation is positively correlated with temperature and negatively with relative humidity. The strong collinearity within the wind blocks makes ordinary least squares unstable and motivates penalised regression.
 
-
-\begin{figure}[H]
+\begin{figure}
     \centering
-    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/feature-response-plot-1.pdf}
+    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/predictor_response_correlations.pdf}
     \caption{Spearman rank correlations between the 17 regionally averaged meteorological predictors plus the NWP forecast horizon (\texttt{nwp\_fcst\_horiz\_hours}) and regional wind power $y$.}
     \label{fig:predictors_spearman}
 \end{figure}
 
-Figure~\ref{fig:predictors_spearman} shows the Spearman rank correlations between the regionally averaged predictors and wind power output $y$. As expected, the zonal wind components (\texttt{U\_GVL}) show the strongest positive association with generation ($\rho \approx 0.51\text{--}0.54$), with slightly higher values at the upper vertical level (\texttt{58\_HL}) than near the surface (\texttt{60\_HL}). On the other hand, the meridional components (\texttt{V\_GVL}) show much weaker correlations ($\rho \approx 0.09\text{--}0.15$): because wind power depends on wind magnitude ($\sqrt{U^2 + V^2}$) regardless of sign, strong northerly wind ($V < 0$) and strong southerly wind ($V > 0$) both generate high output and partially cancel out in a rank-correlation metric. Among the atmospheric variables, surface pressure displays the strongest negative correlation ($\rho=-0.28$), reflecting the association between low-pressure storm systems and high wind speeds, followed by solar radiation and temperature, which capture stronger wind regimes during overcast and winter conditions. Finally, the forecast horizon (\texttt{nwp\_fcst\_horiz\_hours}) shows no marginal association with power output ($\rho = 0.06$).
+Figure~\ref{fig:predictors_spearman} shows the Spearman correlation of each regional predictor with $y$. The zonal components have the strongest association ($\rho \approx 0.51$--$0.54$), slightly higher at hub height than near the surface. The meridional components are much weaker ($\rho \approx 0.09$--$0.15$): power depends on the wind magnitude, and strong northerly ($V < 0$) and southerly ($V > 0$) winds both give high output, which a monotone association cannot capture. Surface pressure has the strongest negative correlation ($\rho = -0.28$), since low-pressure systems bring strong winds, followed by radiation and temperature, which reflect the windier overcast and winter conditions. The forecast horizon (\texttt{nwp\_fcst\_horiz\_hours}) shows practically no association ($\rho = 0.06$).
 
-\subsubsection{Wind Speed Magnitude and Nonlinearity}
+\subsubsection{Wind Speed Magnitude and Nonlinearity}\label{sec:windspeed}
 
-In order to avoid directional sign cancellation between opposite wind vectors, we compute the scalar wind speed magnitude at each plant $i$ and hour $t$ from the upper-level wind components (\texttt{58\_HL}),
+To avoid the cancellation between opposite wind vectors, we compute the wind speed at each plant $i$ and hour $t$ from the hub-height components (\texttt{58\_HL}),
 \begin{equation}
     v_{i,t} = \sqrt{U_{i,t}^2 + V_{i,t}^2},
 \end{equation}
-before averaging across all $252$ plants.
+and then average it across the $252$ plants.
 
-\begin{figure}[H]
+\begin{figure}
     \centering
-    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/wind-speed-plot-1.pdf}
+    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/wind_speed_vs_power.pdf}
     \caption{Regional wind power $y$ versus spatially averaged wind speed $v$ (from \texttt{GVL\_58\_HL}), comparing an OLS linear fit (red) with a nonparametric LOESS smoother (blue).}
     \label{fig:wind_speed_loess}
 \end{figure}
 
-As shown in figure~\ref{fig:wind_speed_loess}, which compares an ordinary least squares linear fit with a nonparametric LOESS smoother, we can see that the empirical relationship remains distinctly convex, consistent with the cubic scaling of wind power ($P \propto v^3$). The clear divergence between the two curves indicates that a linear specification in the raw components is restrictive: it predicts unphysical negative power at low wind speeds, slightly overpredicts generation at moderate speeds, and  underestimates output during high wind situations. Moreover, the vertical spread increases with wind speed, revealing heteroscedasticity. These findings directly motivate augmenting the feature space with wind speed magnitudes and nonlinear terms.
+Figure~\ref{fig:wind_speed_loess} shows that the relation between $y$ and the average wind speed is clearly convex, consistent with the cubic scaling of wind power ($P \propto v^3$). The linear fit predicts negative power at low wind speeds, overpredicts at moderate speeds and underpredicts at high speeds, and the spread of $y$ grows with the wind speed. This motivates adding the wind speed of each plant to the predictors.
 
-\subsubsection{Geographic Structure and Spatial Dependence}
+\subsubsection{Geographic Structure and Spatial Dependence}\label{sec:spatial}
 
-To check spatial dependence across the wind plants, we connect each plant to its three nearest neighbours using the coordinates in \texttt{meta} ($462$ pairs) and compute the Spearman correlation of hourly wind speed between each connected pair.
+To check spatial dependence, we connect each plant to its three nearest neighbours, which gives $462$ pairs, and compute the Spearman correlation of hourly wind speed for each pair.
 
-\begin{figure}[H]
+\begin{figure}
     \centering
-    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/spatial-map-1.pdf}
+    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/plant_map.pdf}
     \vspace{0.2cm}
-    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/spatial-correlations-1.pdf}
+    \includegraphics[width=0.7\columnwidth]{Exploratory Analysis/neighbour_correlations.pdf}
     \caption{Geographical distribution of the $252$ wind power plants connected to their three nearest neighbours (top) and distribution of pairwise Spearman wind-speed correlations across the $462$ neighbouring pairs (bottom).}
     \label{fig:spatial_dependence}
 \end{figure}
 
-\begin{table}[H]
-    \centering
-    \caption{Summary of Spearman wind-speed correlations between neighbouring plants.}
-    \label{tab:spatial_correlations}
-    \resizebox{\columnwidth}{!}{%
-    \begin{tabular}{rrr}
-        \toprule
-        \textbf{Number of pairs} & \textbf{Mean correlation} & \textbf{Median correlation} \\
-        \midrule
-        462 & 0.862 & 0.887 \\
-        \bottomrule
-    \end{tabular}%
-    }
-\end{table}
-
-As shown in Figure~\ref{fig:spatial_dependence} and summarized in Table~\ref{tab:spatial_correlations}, the plants are distributed across Germany and exhibit strong local synchrony: across all $462$ neighbouring pairs, the pairwise Spearman correlation has a mean of $0.862$ and a median of $0.887$, with the vast majority of pairs exceeding $0.80$. This pronounced spatial correlation induces severe multicollinearity among the $4284$ station-specific predictors, and so motivating regularized regression models.
+Neighbouring plants are strongly synchronised (Figure~\ref{fig:spatial_dependence}): the correlation has a mean of $0.862$ and a median of $0.887$, and the vast majority of pairs exceed $0.80$. This spatial dependence adds to the collinearity among the $4284$ plant-level predictors.
 
 % 3. STATISTICAL METHODOLOGY
-\section{Methodology}
+\section{Methodology}\label{sec:methods}
 To handle the large number of predictors and their collinearity, we adopt the penalized linear regression framework:
 \begin{equation}
-    \hat{\beta} = \arg\min_{\beta} \left\{ \frac{1}{2n} \|Y - X\beta\|_2^2 + P_\lambda(\beta) \right\}
+    \hat{\beta} = \arg\min_{\beta} \left\{ \frac{1}{2n} \|y - X\beta\|_2^2 + P_\lambda(\beta) \right\}
 \end{equation}
 where $P_\lambda(\beta)$ denotes the regularization penalty term.
 
-We compare three complementary approaches suitable for this high-dimensional settings
+We compare three complementary approaches suited to this high-dimensional setting.
 \subsection{Lasso, Ridge and SCAD}
-\subsection{Group Lasso}
+\subsection{Group Lasso and Sparse Group Lasso}
+\label{sec:gl_method}
+The predictors have a natural grouping: each of the $G = 252$ plants contributes a block of $p_g = 18$ variables, the $17$ NWP variables of Table~\ref{tab:variables} and the wind speed \texttt{WS\_58\_HL}, for a total of $p = 4536$ predictors. Unlike the Graph Fused Lasso ($4537$ predictors), these models leave out the forecast horizon \texttt{nwp\_fcst\_horiz\_hours}, which does not belong to any plant and has almost no association with the response ($\rho = 0.06$, Figure~\ref{fig:predictors_spearman}). The lasso selects single columns, and it can keep, for example, the zonal wind of one plant at one lag and the humidity of a different plant. The question of which plants are needed to forecast the regional output is instead a question about whole blocks of columns. We write $X = [X_1, \dots, X_G]$, where $X_g$ is the $n \times p_g$ block of plant $g$ and $\beta_g$ its coefficients.
+
+\paragraph{Group lasso.} The group lasso solves
+\begin{equation}
+    \min_{\beta_0, \beta} \; \frac{1}{2n} \Big\| y - \beta_0 \mathbf{1} - \sum_{g=1}^{G} X_g \beta_g \Big\|_2^2 + \lambda \sum_{g=1}^{G} \sqrt{p_g}\, \|\beta_g\|_2 .
+\end{equation}
+The Euclidean norm $\|\beta_g\|_2$ is not differentiable only at $\beta_g = 0$, so for each plant either all $18$ coefficients are zero or all of them are non-zero. The weight $\sqrt{p_g}$ prevents larger groups from being favoured; here all groups have the same size. When $p_g = 1$ for every group the problem reduces to the lasso.
+
+\paragraph{Sparse group lasso.} Inside a selected plant the group lasso keeps all $18$ variables, although the variables of a plant are strongly collinear: the six zonal wind columns of a plant have a median pairwise correlation of $0.96$, and $95\%$ of these correlations exceed $0.91$ (see also Section~\ref{sec:collinearity}). The sparse group lasso \cite{simon2013} adds an $\ell_1$ term to the penalty. It is an extension of the methods covered in the course, and we follow its presentation in Section~4.3.2 of the course textbook, \textit{Statistical Learning with Sparsity: The Lasso and Generalizations} by Hastie, Tibshirani and Wainwright \cite{hastie2015}:
+\begin{equation}
+    \lambda \Big[ (1 - a) \sum_{g=1}^{G} \sqrt{p_g}\, \|\beta_g\|_2 + a \|\beta\|_1 \Big], \qquad a \in [0, 1].
+\end{equation}
+For $a = 0$ it is the group lasso and for $a = 1$ the lasso. For intermediate values it can drop whole plants and, at the same time, single variables inside the plants that are kept.
+
+\paragraph{Computation and tuning.} The group lasso is fitted with the \texttt{gglasso} package \cite{yang2015}, which uses groupwise majorisation descent: each block $\beta_g$ is updated in turn, and the loss is majorised by a quadratic function whose curvature is the largest eigenvalue of $X_g^\top X_g / n$, so that the update has a closed form without requiring $X_g^\top X_g = I$. The sparse group lasso is fitted with the \texttt{sparsegl} package \cite{liang2024}, which uses a similar block descent with the $\ell_1$ term inside each block update. Both compute the solution on a decreasing grid of $100$ values of $\lambda$ with warm starts.
+
+$\lambda$ is chosen by $5$-fold block cross-validation on the training set, with the same contiguous folds as the Graph Fused Lasso (each fold covers $1709$ consecutive time stamps, roughly ten weeks). Random folds would place neighbouring, strongly autocorrelated hours in the training and validation parts and give an optimistic error. Unlike the Graph Fused Lasso, the predictors are standardised once on the whole training set rather than inside each fold. The CV error is the mean squared error over all the training hours, and we report its square root as CV RMSE. We use $\lambda_{\min}$, the value with the smallest CV error, and not the one-standard-error rule, because \texttt{cv.gglasso} and \texttt{cv.sparsegl} compute the standard error from the $8545$ hourly errors as if they were independent, which understates it. For the sparse group lasso, $a$ is chosen among $\{0.05, 0.25, 0.5, 0.75, 0.95\}$ by the minimum CV error, using the same folds for every value of $a$.
+
 \subsection{Graph Fused Lasso}
 
 \paragraph{Spatial Graph Construction and Penalty Formulation.}
@@ -339,10 +317,54 @@ The regularization pair $(\lambda_1, \lambda_2)$ was tuned over a two dimensiona
 
 
 % 4. RESULTS AND INTERPRETATION
-\section{Results and Interpretation}
+\section{Results and Interpretation}\label{sec:results}
 \subsection{Lasso-Ridge-SCAD}
-\subsection{Group Lasso}
-\subsection{Graph Fused Lasso}
+\subsection{Group Lasso and Sparse Group Lasso}
+
+\paragraph{Tuning.} Figure~\ref{fig:gl_cv} shows the block CV error along the $\lambda$ grid. For both models the minimum lies inside the grid (step $85$ of $100$ for the group lasso, step $68$ for the sparse group lasso), and the curve is flat around it. For the sparse group lasso the minimum CV RMSE is $0.03949$ for $a = 0.05$, $0.03941$ for $a = 0.25$, $0.03936$ for $a = 0.5$, $0.03929$ for $a = 0.75$ and $0.03930$ for $a = 0.95$, so $a = 0.75$ is selected. The minimum lies inside the grid of $a$ as well, but the five values differ by only about $0.5\%$, so the choice of $a$ matters little. The $\lambda$ values of the two packages are not comparable: \texttt{sparsegl} rescales each column to unit Euclidean norm, so for the same model its $\lambda$ is smaller by a factor of about $\sqrt{n} \approx 92$.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.9\columnwidth]{GL results/gl_cv_curves.pdf}
+    \caption{Block CV RMSE against $\log\lambda$ for the group lasso and the sparse group lasso with $a = 0.75$. The dashed line marks $\lambda_{\min}$.}
+    \label{fig:gl_cv}
+\end{figure}
+
+\paragraph{Test set performance.} Table~\ref{tab:gl_results} reports the results on the test set. At $\lambda_{\min}$ the group lasso has a test RMSE of $0.0456$, $60.6\%$ lower than the physical baseline, with $135$ of the $252$ plants and $2430$ non-zero coefficients. The sparse group lasso reaches $0.0451$ ($-61.0\%$) with $220$ plants and $2001$ coefficients. The predictions of the two models have correlation $0.9994$. Compared with the lasso and the Graph Fused Lasso of Section~\ref{sec:gfl_results} (CV RMSE $0.0385$ and $0.0386$, test RMSE $0.04466$ and $0.04461$, with $669$ and $650$ coefficients), the grouped penalties are slightly less accurate: the group lasso by about $2\%$ in both CV and test RMSE, the sparse group lasso by about $2\%$ in CV RMSE and $1\%$ in test RMSE. They also keep $3$ to $3.6$ times more coefficients at $\lambda_{\min}$. These differences, $0.0005$ between the two grouped models and at most $0.001$ with respect to the lasso, are small compared with the variation of the test RMSE across months ($0.035$--$0.059$ for the group lasso), so they should not be over-interpreted.
+
+\begin{table}
+    \centering
+    \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{lcccc}
+        \toprule
+        \textbf{Model} & \textbf{Plants} & \textbf{Coef.} & \textbf{CV RMSE} & \textbf{Test RMSE} \\
+        \midrule
+        Physical baseline & -- & -- & -- & 0.1156 \\
+        GL & 135 & 2430 & 0.0395 & 0.0456 \\
+        SGL & 220 & 2001 & 0.0393 & \textbf{0.0451} \\
+        \bottomrule
+    \end{tabular}%
+    }
+    \caption{Results of the group lasso (GL) and of the sparse group lasso (SGL, $a = 0.75$) at $\lambda_{\min}$. Plants: plants with at least one non-zero coefficient. Coef.: non-zero coefficients out of $4536$.}
+    \label{tab:gl_results}
+\end{table}
+
+The models improve on the baseline in every month of the test period. The largest errors occur in February and March 2020 (group lasso RMSE $0.0552$ and $0.0588$); February has the highest mean forecast wind speed of the test period ($9.6$~m/s, against $4.6$--$6.9$~m/s in the other months; the $24$ hours of 1 June are counted with May). Splitting the test hours into quartiles of the average wind speed over the plants, the group lasso RMSE grows from $0.024$ in the lowest quartile to $0.064$ in the highest one, against $0.030$ and $0.194$ for the baseline. The residuals change sign with the wind level: on average the model under-predicts in the lowest quartile ($+0.005$) and over-predicts in the others (down to $-0.013$). Figure~\ref{fig:wind_speed_loess} shows that the regional output grows faster than linearly with the average wind speed, roughly like $v^3$, while the power curve of each plant flattens at its rated power, so over the whole range the relation is S-shaped. A linear model in the forecasts cannot follow it everywhere: unlike the single-variable fit of Figure~\ref{fig:wind_speed_loess}, the group lasso over-predicts on average at moderate and high wind in the test period, and $0.7\%$ of its predictions are negative.
+
+\paragraph{Selected plants.} Figure~\ref{fig:gl_maps} shows the selected plants, with point size proportional to the group norm $\|\hat\beta_g\|_2$. The selected plants cover the whole country and are not concentrated in one region. Their mean nominal power ($2757$~kW) is close to that of the excluded ones ($2717$~kW). With a median wind speed correlation of $0.887$ between neighbouring plants (Section~\ref{sec:spatial}), the forecasts of one plant carry almost the same information as those of its neighbours. The penalty therefore keeps one plant of a cluster more or less arbitrarily, and the selection shows how many plants are needed rather than which ones. All $135$ plants of the group lasso are also selected by the sparse group lasso, which adds $85$ more.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.8\columnwidth]{GL results/gl_site_maps.pdf}
+    \caption{Plants selected at $\lambda_{\min}$ by the group lasso (top) and by the sparse group lasso (bottom). Point size is proportional to the group norm $\|\hat\beta_g\|_2$; grey circles are the plants that are not selected.}
+    \label{fig:gl_maps}
+\end{figure}
+
+\paragraph{Variables within plants.} The wind speed \texttt{WS\_58\_HL} dominates both models. In the group lasso the sum over the plants of the absolute values of its standardised coefficients is $0.159$, while for each other variable it is at most $0.070$ (relative humidity). In the sparse group lasso the wind speed is non-zero in $163$ of the $220$ selected plants, and each selected plant has on average $8.9$ of its $18$ coefficients set to zero. The variables dropped most often are surface pressure (non-zero in $55$ plants), temperature ($76$) and the zonal wind at 100~m ($86$ plants at the forecast hour, $85$ with the $+1$~h lag). The coefficients of the wind components have unstable signs: for example, the sum of the coefficients of \texttt{U\_GVL\_60\_HL} is negative and that of \texttt{U\_GVL\_60\_HL\_m1} positive, and even the wind speed coefficient is negative in $8$ of the $135$ plants of the group lasso. These variables are almost collinear (Section~\ref{sec:collinearity}), so single coefficients should not be interpreted.
+
+\paragraph{Discussion.} Grouping the predictors by plant does not improve the forecast. The group lasso is slightly less accurate than the lasso and keeps $135$ complete plants, while the lasso uses $669$ single variables. The sparse group lasso, which can also remove variables inside a plant, closes part of the gap: its CV error is lowest at $a = 0.75$, near the lasso end of the grid, where it sets about half of the coefficients of each selected plant to zero. On these data, sparsity at the level of single variables is at least as useful as sparsity at the level of plants, because neighbouring plants are interchangeable and the variables of a plant are nearly collinear.
+
+\subsection{Graph Fused Lasso}\label{sec:gfl_results}
 
 \paragraph{Hyperparameter Selection and Test Performance}
 
@@ -356,10 +378,8 @@ Table~\ref{tab:gfl_cv_grid} reports the $5$-fold block CV-RMSE across the full $
 \end{enumerate}
 Minimizing CV RMSE selects pure Lasso at $(\lambda_1, \lambda_2) = (2 \times 10^{-4}, 0)$ with $\text{CV-RMSE} = 0.038548$, closely followed by the best spatial GFL at $(\lambda_1, \lambda_2) = (2 \times 10^{-4}, 2 \times 10^{-5})$ with $\text{CV-RMSE} = 0.038569$ (a difference of only $2.1 \times 10^{-5}$).
 
-\begin{table}[H]
+\begin{table}
 \centering
-\caption{5-fold block CV RMSE across the $(\lambda_1, \lambda_2)$ hyperparameter grid for the Graph Fused Lasso. Bold entries denote the selected Pure Lasso ($\lambda_2 = 0$) and best Spatial GFL ($\lambda_2 > 0$).}
-\label{tab:gfl_cv_grid}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \hline
@@ -372,6 +392,8 @@ $1\text{e-}3$ & 0.039182 & 0.039494 & 0.039848 & 0.040599 \\
 \hline
 \end{tabular}%
 }
+\caption{5-fold block CV RMSE across the $(\lambda_1, \lambda_2)$ hyperparameter grid for the Graph Fused Lasso. Bold entries denote the selected Pure Lasso ($\lambda_2 = 0$) and best Spatial GFL ($\lambda_2 > 0$).}
+\label{tab:gfl_cv_grid}
 \end{table}
 
 
@@ -382,10 +404,8 @@ $1\text{e-}3$ & 0.039182 & 0.039494 & 0.039848 & 0.040599 \\
 Both selected models are refitted on the full training set and evaluated on the strictly chronological hold-out test set.\\ As summarized in Table~\ref{tab:gfl_test_results}, both methods guarantee a significant reduction in prediction error relative to the physical baseline ($\text{RMSE} = 0.11562$): Pure Lasso obtained a test RMSE of $0.04466$ ($-61.37\%$ vs.\ baseline) with $669$ active coefficients out of $4537$, whereas the Spatial GFL reaches an even slightly better RMSE $0.04461$ ($-61.41\%$ vs.\ baseline) while achieving a sparser representation with $650$ non-zero coefficients ($19$ fewer than Pure Lasso). Thus, although Pure Lasso achieves a marginally lower CV RMSE, mild spatial smoothing generalizes slightly better out of sample.
 
 
-\begin{table}[H]
+\begin{table}
 \centering
-\caption{Out-of-sample test set performance comparing the physical baseline, Pure Lasso ($\lambda_2 = 0$), and Spatial Graph Fused Lasso ($\lambda_2 = 2 \times 10^{-5}$).}
-\label{tab:gfl_test_results}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \hline
@@ -397,6 +417,8 @@ Spatial GFL & $2\text{e-}5$ & \textbf{0.04461} & \textbf{61.41\%} & \textbf{650 
 \hline
 \end{tabular}%
 }
+\caption{Out-of-sample test set performance comparing the physical baseline, Pure Lasso ($\lambda_2 = 0$), and Spatial Graph Fused Lasso ($\lambda_2 = 2 \times 10^{-5}$).}
+\label{tab:gfl_test_results}
 \end{table}
 
 
@@ -409,16 +431,16 @@ For each station $u$, plant importance is defined as the $\ell_1$-norm of its es
 Figure~\ref{fig:gfl_importance_maps} compares the spatial distribution of plant importance scores obtained by Pure Lasso and Spatial GFL. Both models identify the same geographic structure across Germany, highlighting several high-importance stations in the north-west, center, and south while assigning near-zero weights to many minor plants. Because the selected spatial penalty is small, the overall spatial pattern remains largely unchanged.
 Compared to pure Lasso, the spatial GFL produces slightly softer local peaks without collapsing neighboring stations to the same value. In contrast, a stronger spatial penalty would introduce excessive smoothing, forcing neighboring plants with very different capacities toward similar weights and losing important local differences.
 
-\begin{figure}[!htbp]
+\begin{figure*}
 \centering
-\includegraphics[width=\columnwidth]{GFL results/gfl_importance_maps.pdf}
-\caption{Comparison of plant importance across the 3-NN graph for pure Lasso ($\lambda_1 = 2 \times 10^{-4}, \lambda_2 = 0$) and Spatial GFL ($\lambda_1 = 2 \times 10^{-4}, \lambda_2 = 2 \times 10^{-5}$).}
+\includegraphics[width=\textwidth]{GFL results/gfl_importance_maps.pdf}
+\caption{Comparison of plant importance across the 3-NN graph for pure Lasso ($\lambda_1 = 2 \times 10^{-4}, \lambda_2 = 0$, left) and Spatial GFL ($\lambda_1 = 2 \times 10^{-4}, \lambda_2 = 2 \times 10^{-5}$, right).}
 \label{fig:gfl_importance_maps}
-\end{figure}
+\end{figure*}
 
 To better inspect the effect of the spatial penalty, Figure~\ref{fig:gfl_diff_map} displays the node-wise difference in importance ($\Delta = \text{Spatial GFL imp} - \text{pure Lasso imp}$). Negative values (blue scale, down to approximately $-0.004$) indicate the shrinkage of isolated local peaks, where the spatial penalty shrinks estimates that are much larger than those of their neighbouring stations. Positive values (red scale) reflect a slight redistribution of importance toward adjacent stations along the 3-NN edges. Overall, the prevalence of light blue and near-white nodes confirms that Spatial GFL applies a light local smoothing effect: it reduces noisy individual spikes while preserving the main regional stations.
 
-\begin{figure}[!htbp]
+\begin{figure}
 \centering
 \includegraphics[width=0.7\columnwidth]{GFL results/gfl_difference_map.pdf}
 \caption{Difference in plant importance ($\text{Spatial GFL} - \text{Pure Lasso}$) across the 3-NN graph ($\lambda_1 = 2 \times 10^{-4}$, $\lambda_2 = 2 \times 10^{-5}$ vs.\ $0$).}
@@ -435,7 +457,7 @@ To better inspect the effect of the spatial penalty, Figure~\ref{fig:gfl_diff_ma
 
 
 % 5. CONCLUSIONS
-\section{Conclusions}
+\section{Conclusions}\label{sec:conclusions}
 In this project, we addressed our research question by demonstrating that structured penalized regression methods such as Fused Lasso provide an effective framework for high-dimensional environmental data. Incorporating sensor network topology successfully accounts for strong spatial collinearity, improving both forecasting accuracy and model interpretability compared to purely sparse penalties.
 
 % 6. GROUP MEMBER CONTRIBUTIONS
@@ -443,14 +465,29 @@ In this project, we addressed our research question by demonstrating that struct
 All group members contributed equally to defining the research question and reviewing the final report. Specifically:
 \begin{itemize}
     \item \textbf{Gabriel Froli:} Data collection, pre-processing, temporal alignment, and exploratory data analysis.
-    \item \textbf{Member 2 Name:} Implementation of Lasso and SCAD baseline models and hyperparameter tuning via cross-validation.
+    \item \textbf{Nicola Menegon:} Pre-processing, part of the exploratory data analysis, and the group lasso and sparse group lasso models.
     \item \textbf{Member 3 Name:} Construction of the spatial adjacency graph, Fused Lasso implementation, and Test Set evaluation.
 \end{itemize}
 
 \begin{thebibliography}{9}
 
 \bibitem{vogt2022}
-Vogt, S., Schreiber, J., \& Sick, B. (2022). Synthetic Photovoltaic and Wind Power Forecasting Data. \textit{https://doi.org/10.48550/arxiv.2204.00411}
+Vogt, S., Schreiber, J., \& Sick, B. (2022). Synthetic photovoltaic and wind power forecasting data. arXiv preprint arXiv:2204.00411. \url{https://doi.org/10.48550/arXiv.2204.00411}
+
+\bibitem{simon2013}
+Simon, N., Friedman, J., Hastie, T., \& Tibshirani, R. (2013). A sparse-group lasso. \textit{Journal of Computational and Graphical Statistics}, 22(2), 231--245.
+
+\bibitem{hastie2015}
+Hastie, T., Tibshirani, R., \& Wainwright, M. (2015). \textit{Statistical Learning with Sparsity: The Lasso and Generalizations}. Monographs on Statistics and Applied Probability 143. Boca Raton: CRC Press.
+
+\bibitem{daks2022}
+Schreiber, J. (2022). Synthetic Photovoltaic and Wind Power Forecasting Data [data set]. DaKS, University of Kassel. \url{https://doi.org/10.48662/daks-11}
+
+\bibitem{yang2015}
+Yang, Y., \& Zou, H. (2015). A fast unified algorithm for solving group-lasso penalize learning problems. \textit{Statistics and Computing}, 25(6), 1129--1141.
+
+\bibitem{liang2024}
+Liang, X., Cohen, A., Sólon Heinsfeld, A., Pestilli, F., \& McDonald, D. J. (2024). sparsegl: An R package for estimating sparse group lasso. \textit{Journal of Statistical Software}, 110(6), 1--23.
 
 \end{thebibliography}
 
