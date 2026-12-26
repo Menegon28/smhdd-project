@@ -18,7 +18,7 @@
   \and
   Nicola Menegon \\ \textit{Student ID 2196591}
   \and
-  Member 3 Name \\ \textit{Student ID 54321}
+  Caterina Foschi \\ \textit{Student ID 2190953}
 }
 \date{\today}
 
@@ -27,26 +27,33 @@
 \maketitle
 
 \begin{abstract}
+\bfseries
 
 TO COMPLETE....\\
-In this report, we analyze a synthetic renewable energy forecasting dataset (photovoltaic and wind power) using statistical methods for high-dimensional data. Our goal is to identify the key meteorological predictors and leverage the spatial topology of the sensor grid to improve predictive accuracy through penalized regression models......
+In this project, we consider a dataset consisting of hourly meteorological measurements and power production records from multiple wind plants in order to compare different methods covered in the course "Statistical Methods for High-Dimensional Data". In particular, we investigate the differences in their performance in terms of prediction accuracy, selection of explanatory variables, and ability to account for spatial structure. After preprocessing the data and constructing daily observations, we perform an exploratory data analysis to investigate the characteristics of the dataset, the relationships between meteorological predictors and power production, and the correlation structure among variables. We then implement baseline approaches (Ridge, LASSO and Elastic Net), alongside non-convex penalties (SCAD and MCP) and structured methods (Group LASSO, Sparse Group LASSO and Graph Fused LASSO). Model tuning is performed through k-fold cross-validation... The methods are evaluated in terms of ... and the results were...
 \end{abstract}
 
 % 1. INTRODUCTION AND RESEARCH QUESTION
 \section{Introduction and Research Question}
 Wind power output depends on the weather, so grid operators and energy traders rely on forecasts of it. A common setting is the day-ahead forecast: the numerical weather prediction (NWP) run of midnight is used to predict the power output of the following day, $24$ to $47$ hours ahead. Statistical models translate the NWP forecasts into power. In this report we forecast the \emph{regional} output of a set of wind power plants in Germany rather than the output of a single plant. The response $y_t$ is the hourly capacity factor of the whole set of plants, i.e.\ their total power divided by their total nominal power.
 
-The data are the synthetic wind power data of Vogt, Schreiber and Sick \cite{vogt2022}. For each of the $252$ plants we use, the NWP model provides $17$ meteorological variables at the closest grid point (wind components at two heights and three time lags, temperature, humidity, pressure and solar radiation). Stacking the variables of all plants gives $4284$ predictors for $n = 8545$ training hours. The Graph Fused Lasso and the group lasso models also use the wind speed of each plant, derived in Section~\ref{sec:preproc}, i.e.\ $18$ variables per plant and $p = 4536$ plant-level predictors. The problem is high-dimensional even though $p < n$, for two reasons. First, the predictors are strongly collinear: the six zonal wind columns of a plant are almost identical (median pairwise correlation $0.96$), and the wind speeds of neighbouring plants have a median Spearman correlation of $0.887$ (Section~\ref{sec:spatial}). Ordinary least squares is therefore unstable. Second, most predictors are expected to be redundant, so the question of which plants and which variables are needed to forecast the regional output is of interest in itself.
+We use the synthetic wind power dataset introduced by Vogt,
+Schreiber and Sick \cite{vogt2022}. Although the power measurements are synthetic, they are generated using actual
+meteorological observations and turbine-specific physical
+characteristics, through a wind speed extrapolation model and manufacturer-provided power curves. The authors show that the resulting forecasting errors are comparable to those observed in real-world wind power datasets. For each of the $252$ plants we use, the NWP model provides $17$ meteorological variables at the closest grid point (wind components at two heights and three time lags, temperature, humidity, pressure and solar radiation). Stacking the variables of all plants gives $4284$ predictors for $n = 8545$ training hours. The Graph Fused Lasso and the group lasso models also use the wind speed of each plant, derived in Section~\ref{sec:preproc}, i.e.\ $18$ variables per plant and $p = 4536$ plant-level predictors. The problem is high-dimensional even though $p < n$, for two reasons. First, the predictors are strongly collinear: the six zonal wind columns of a plant are almost identical (median pairwise correlation $0.96$), and the wind speeds of neighbouring plants have a median Spearman correlation of $0.887$ (Section~\ref{sec:spatial}). Ordinary least squares is therefore unstable. Second, most predictors are expected to be redundant, so the question of which plants and which variables are needed to forecast the regional output is of interest in itself.
 
-The predictors also have a known structure, which standard sparse methods ignore. They are grouped by plant, and the plants lie on a map, where neighbouring plants receive similar forecasts. We use penalised linear regression and compare three families of penalties:
+The predictors also have a known structure, which standard
+coefficient-wise penalties do not explicitly exploit. They are grouped by plant, and the plants lie on a map, where neighbouring plants receive similar forecasts. We use penalised linear regression and compare three families of penalties:
 \begin{itemize}
-    \item penalties that treat each predictor separately: the lasso, ridge regression and SCAD;
+    \item penalties that operate on individual coefficients:
+    ridge regression, Lasso, elastic net, SCAD and MCP;
     \item penalties that use the grouping by plant: the group lasso, which selects or removes all the variables of a plant together, and the sparse group lasso \cite{simon2013}, which also allows sparsity inside a plant and extends the methods seen in the course, following the textbook  \cite{hastie2015};
-    \item a penalty that uses the spatial position of the plants: the Graph Fused Lasso, which shrinks the coefficients of neighbouring plants towards each other on a nearest-neighbour graph.
+    \item a penalty that uses the spatial position of the plants: the Graph Fused Lasso, which penalises differences between the coefficients associated with neighbouring plants on a nearest-neighbour graph, encouraging spatially adjacent plants to have similar coefficients.
 \end{itemize}
 All models are tuned by block cross-validation on contiguous periods of the training year and evaluated on the test period defined by the data providers, from December 2019 to June 2020. The physical forecast supplied with the data is the benchmark.
 
-\textbf{Research Question:} \textit{To what extent does using the structure of the plant network, either the grouping of the predictors by plant (group lasso, sparse group lasso) or the spatial graph of the plants (Graph Fused Lasso), improve the predictive accuracy and the interpretability of penalised regression models of the regional wind power output, compared with penalties that select single predictors (lasso, SCAD)?}
+\textbf{Research Question:} \textit{To what extent does exploiting the structure of the plant network, either through the grouping of predictors by plant (Group Lasso and Sparse Group Lasso) or through the spatial graph
+of the plants (Graph Fused Lasso), improve predictive accuracy compared with coefficient-wise penalties (Ridge, Lasso, Elastic Net, SCAD and MCP)? How do these approaches differ in terms of the selection of relevant plants and meteorological variables?}
 
 Section~\ref{sec:data} describes the data, the pre-processing and the main features of the data set. Section~\ref{sec:methods} presents the methods and Section~\ref{sec:results} the results. Section~\ref{sec:conclusions} summarises the conclusions.
 
@@ -250,7 +257,30 @@ To handle the large number of predictors and their collinearity, we adopt the pe
 where $P_\lambda(\beta)$ denotes the regularization penalty term.
 
 We compare three complementary approaches suited to this high-dimensional setting.
-\subsection{Lasso, Ridge and SCAD}
+\subsection{Lasso, Ridge, Elastic Net, SCAD and MCP}
+\paragraph{Lasso, Ridge and Elastic Net.}
+We first consider three standard coefficient-wise penalization methods: Lasso, Ridge and Elastic Net. These approaches are particularly relevant to our dataset, where the large number of meteorological predictors and the strong correlations among wind variables can make ordinary least squares estimates unstable. Although all three methods control model complexity through regularization, they differ in how they shrink coefficients and whether they perform variable selection. They solve
+\begin{equation}
+\min_{\beta_0, \beta} \left\{ \frac{1}{2n} \| y - \beta_0 \mathbf{1} - X\beta \|_2^2 + \lambda \left[ \alpha \|\beta\|_1 + \frac{1 - \alpha}{2} \|\beta\|_2^2 \right] \right\},
+\end{equation}
+where \(\lambda\geq 0\) controls the strength of regularization, while \(\alpha\in[0,1]\) determines the relative contribution of the two penalty terms. 
+Lasso corresponds to \(\alpha=1\) and introduces an \(\ell_1\) penalty. This encourages sparsity by shrinking some coefficients exactly to zero, thereby performing variable selection. It is therefore useful not only for prediction but also for identifying the meteorological variables that contribute most to the response. However, in the presence of strongly correlated predictors, Lasso may arbitrarily select one variable while discarding others containing similar information.
+Ridge regression corresponds to \(\alpha=0\) and uses an \(\ell_2\) penalty. Unlike Lasso, it shrinks coefficients towards zero without generally setting them exactly to zero. This helps address multicollinearity by reducing the variability of coefficient estimates and distributing the contribution across correlated predictors. However, since it does not eliminate predictors, it does not perform variable selection.
+Elastic Net combines the two penalties for \(0<\alpha<1\). It therefore combines the sparsity-inducing property of Lasso with the coefficient shrinkage of Ridge. In particular, it can encourage the joint selection of groups of correlated predictors, making it a useful compromise between variable selection and stability in the presence of multicollinearity.
+\paragraph{Implementation and hyperparameter tuning.}
+All three models are implemented using the \texttt{glmnet} package in R. We use the 4,284 plant-specific meteorological predictors described in Section 2, excluding the physical baseline and the forecast horizon. Predictors are standardized within each training fold before model fitting, so that differences in their original measurement scales do not affect the regularization.
+The regularization parameter \(\lambda\) is selected through 5-fold block cross-validation on the training set. After ordering the observations chronologically, we divide them into five consecutive blocks. At each iteration, one block is used for validation and the remaining four for model estimation. For each fold, we construct a grid of 100 logarithmically spaced values of \(\lambda\), expressed relative to the fold-specific \(\lambda_{\max}\), ranging from \(1\) to \(10^{-4}\). The selected value minimizes the overall cross-validation RMSE, obtained by aggregating the squared validation errors across all five folds.
+For Elastic Net, the mixing parameter \(\alpha\) is also tuned through cross-validation. Following an initial exploration with a broader grid, we refined the search towards smaller values, considering \(\alpha\in\{0.01,0.025,0.05,0.075,0.1,0.15,0.2,0.25\}\). The combination of \(\alpha\) and \(\lambda\) yielding the lowest cross-validation RMSE is retained.
+Finally, each model is refitted on the complete training set using the selected hyperparameters and evaluated on the independent test set. Since the response represents a capacity factor and is therefore bounded between zero and one, predicted values are restricted to this interval before computing the RMSE.
+
+\paragraph{SCAD and MCP.}
+We also consider two non-convex penalties: the Smoothly Clipped Absolute Deviation (SCAD) and the Minimax Concave Penalty (MCP). Both methods address a limitation of the Lasso: although its \(\ell_1\) penalty promotes sparsity, it continues to shrink large coefficients, potentially introducing substantial estimation bias. SCAD and MCP retain a strong penalization of small coefficients, allowing them to be set exactly to zero, while progressively reducing the penalty applied to larger coefficients. This allows for sparse solutions while limiting the bias on predictors with stronger effects.
+Both methods can be expressed within the penalized regression framework by replacing the standard penalty with a sum of coefficient-wise non-convex penalties:
+\[\min_{\beta_0, \boldsymbol{\beta}} \left\{ \frac{1}{2n} \|\boldsymbol{y} - \beta_0 \mathbf{1} - \boldsymbol{X}\boldsymbol{\beta}\|_2^2 + \sum_{j=1}^{p} p_{\lambda,\gamma}(|\beta_j|) \right\},\]
+where \(p_{\lambda,\gamma}\) denotes the penalty function, whose shape is controlled by \(\lambda\) and \(\gamma\). The two methods differ in how the penalty decreases as the coefficient magnitude increases: SCAD maintains a constant penalty slope for small coefficients and then decreases it linearly, whereas MCP decreases the penalty slope linearly from the beginning. In both cases, the penalty becomes constant for sufficiently large coefficients.
+  \paragraph{Implementation and tuning.}
+  Both methods are implemented using the \texttt{ncvreg} package in R, which fits the regularization paths through coordinate descent \cite{breheny2011}. Predictors are standardized internally by the package, using only the training observations within each fold. We use \(\gamma=3.7\) for SCAD and \(\gamma=3\) for MCP, corresponding to the conventional default values in the package. These parameters are kept fixed, while \(\lambda\) is selected using the same 5-fold block cross-validation procedure described above. For each fold, a path of 50 decreasing values of \(\lambda\) is computed, with the minimum set to 1\% of \(\lambda_{\max}\). Cross-validation errors are evaluated on a common grid of 100 relative \(\lambda\) values, and the value minimizing the overall CV RMSE is selected. The models are then refitted on the complete training set and evaluated on the independent test set, with predictions restricted to the interval \([0,1]\).
+
 \subsection{Group Lasso and Sparse Group Lasso}
 \label{sec:gl_method}
 The predictors have a natural grouping: each of the $G = 252$ plants contributes a block of $p_g = 18$ variables, the $17$ NWP variables of Table~\ref{tab:variables} and the wind speed \texttt{WS\_58\_HL}, for a total of $p = 4536$ predictors. Unlike the Graph Fused Lasso ($4537$ predictors), these models leave out the forecast horizon \texttt{nwp\_fcst\_horiz\_hours}, which does not belong to any plant and has almost no association with the response ($\rho = 0.06$, Figure~\ref{fig:predictors_spearman}). The lasso selects single columns, and it can keep, for example, the zonal wind of one plant at one lag and the humidity of a different plant. The question of which plants are needed to forecast the regional output is instead a question about whole blocks of columns. We write $X = [X_1, \dots, X_G]$, where $X_g$ is the $n \times p_g$ block of plant $g$ and $\beta_g$ its coefficients.
@@ -318,7 +348,158 @@ The regularization pair $(\lambda_1, \lambda_2)$ was tuned over a two dimensiona
 
 % 4. RESULTS AND INTERPRETATION
 \section{Results and Interpretation}\label{sec:results}
-\subsection{Lasso-Ridge-SCAD}
+\subsection{Lasso, Ridge, Elastic Net, SCAD and MCP}
+\paragraph{Lasso, Ridge and Elastic Net}
+\begin{table}[htbp]
+  \centering
+  \caption{Baseline and regularized model results.}
+  \label{tab:lasso_results}
+  \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{lccccccc}
+      \toprule
+      Model & $\alpha$ & $\lambda$ & CV & Test & Gain vs. & Nonzero & Selected \\
+            &          &           & RMSE & RMSE & baseline (\%) & coefficients & plants \\
+      \midrule
+      Physical baseline & --    & --         & --      & 0.11562 & --    & --   & --  \\
+      Lasso             & 1     & 0.00067516 & 0.07238 & 0.08215 & 28.95 & 319  & 134 \\
+      Ridge             & 0     & 0.049899   & 0.07321 & 0.07922 & 31.48 & 4284 & 252 \\
+      Elastic Net       & 0.025 & 0.016961   & 0.0721  & 0.08125 & 29.73 & 1032 & 223 \\
+      \bottomrule
+    \end{tabular}%
+  }
+\end{table}
+
+Table~\ref{tab:lasso_results} reports the cross-validation and test performance of the three coefficient-wise penalization methods. All three
+models substantially improve upon the physical baseline, reducing the test RMSE by approximately 29--31\%. The smallest cross-validation RMSE is obtained by Elastic Net (0.0721), closely followed by Lasso (0.07238) and Ridge (0.07321). However, on the independent test set, Ridge achieves the best performance, with an RMSE of 0.07922 and a 31.48\% reduction in error relative to the baseline. Elastic Net and Lasso obtain slightly higher RMSE values
+of 0.08125 and 0.08215, respectively. The differences
+between the three methods are relatively small, although Ridge generalizes best on the test set.
+
+The number of non-zero coefficients highlights the
+different effects of the penalties. Ridge retains all 4284 predictors, as expected from its $\ell_2$ penalty, whereas Lasso selects 319 coefficients across 134 plants. Elastic Net provides an intermediate solution in terms of sparsity, retaining 1032 coefficients across 223 plants. This reflects its combination of $\ell_1$ and $\ell_2$ regularization, which allows it to perform variable selection while retaining groups of correlated predictors.
+
+
+\begin{table}[htbp]
+  \centering
+  \caption{Variable importance for Lasso, Ridge, and Elastic Net.}
+  \label{tab:variable_importance_all}
+  \setlength{\tabcolsep}{2pt}
+  \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{@{}lrrrrrr@{}}
+      \toprule
+      & \multicolumn{2}{c}{Lasso} & \multicolumn{2}{c}{Ridge} & \multicolumn{2}{c@{}}{Elastic Net} \\
+      \cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(l){6-7}
+      Variable & Imp. & (\%) & Imp. & (\%) & Imp. & (\%) \\
+      \midrule
+      RELHUM\_HAG\_2\_M   & 0.1739 & 18.79 & 0.2278 & 10.42 & 0.1853 & 17.18 \\
+      V\_GVL\_58\_HL\_m1  & 0.0957 & 10.34 & 0.1279 & 5.85  & 0.0769 & 7.13  \\
+      V\_GVL\_58\_HL\_p1  & 0.0743 & 8.02  & 0.1227 & 5.61  & 0.0665 & 6.17  \\
+      PS\_SFC\_0\_M       & 0.0725 & 7.83  & 0.1528 & 6.99  & 0.0702 & 6.51  \\
+      U\_GVL\_58\_HL\_p1  & 0.0717 & 7.74  & 0.1181 & 5.40  & 0.0645 & 5.99  \\
+      U\_GVL\_60\_HL\_p1  & 0.0621 & 6.71  & 0.1233 & 5.64  & 0.0600 & 5.56  \\
+      V\_GVL\_60\_HL\_p1  & 0.0562 & 6.07  & 0.1247 & 5.70  & 0.0656 & 6.08  \\
+      ASWDIFDS\_SFC\_0\_M & 0.0525 & 5.68  & 0.1254 & 5.74  & 0.0593 & 5.50  \\
+      U\_GVL\_58\_HL\_m1  & 0.0492 & 5.31  & 0.1207 & 5.52  & 0.0551 & 5.11  \\
+      U\_GVL\_60\_HL\_m1  & 0.0485 & 5.24  & 0.1230 & 5.63  & 0.0568 & 5.27  \\
+      V\_GVL\_60\_HL\_m1  & 0.0360 & 3.89  & 0.1230 & 5.63  & 0.0603 & 5.59  \\
+      T\_HAG\_2\_M        & 0.0302 & 3.26  & 0.1111 & 5.08  & 0.0368 & 3.42  \\
+      ASWDIRS\_SFC\_0\_M  & 0.0281 & 3.04  & 0.1279 & 5.85  & 0.0431 & 4.00  \\
+      U\_GVL\_58\_HL      & 0.0222 & 2.40  & 0.1129 & 5.16  & 0.0494 & 4.58  \\
+      V\_GVL\_58\_HL      & 0.0194 & 2.10  & 0.1153 & 5.27  & 0.0470 & 4.36  \\
+      V\_GVL\_60\_HL      & 0.0170 & 1.84  & 0.1150 & 5.26  & 0.0448 & 4.16  \\
+      U\_GVL\_60\_HL      & 0.0161 & 1.73  & 0.1143 & 5.23  & 0.0366 & 3.39  \\
+      \bottomrule
+    \end{tabular}%
+  }
+\end{table}
+Table~\ref{tab:variable_importance_all} reports the variable importance for the three models. Relative humidity (RELHUM\_HAG\_2\_M) is the most important variable in all cases, accounting for 18.79\% of the total importance for Lasso, 10.42\% for Ridge and 17.18\% for Elastic Net. Wind components, particularly the meridional components at hub height, also account for a substantial share of importance. Ridge distributes importance more evenly across the different variables, while Lasso and Elastic Net assign a larger share to a smaller number of them. However, given the strong correlations among wind predictors discussed in Section ~\ref{sec:collinearity}, individual coefficients should not be interpreted independently.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\columnwidth, height=0.85\textheight, keepaspectratio]{BASELINE results/plant_importance_maps.pdf}
+  \caption{Spatial distribution of plant importance (zero vs.\ non-zero coefficients) for Lasso, Ridge, and Elastic Net.}
+  \label{fig:plant_importance_maps}
+\end{figure}
+
+Figure~\ref{fig:plant_importance_maps} shows the geographical distribution of the selected plants. As expected, Ridge retains non-zero coefficients for all plants, while Lasso and Elastic Net produce sparser solutions. The selected plants are distributed across the network, without a clear concentration in a single geographical area.
+\medskip
+
+\paragraph{SCAD and MCP}
+\begin{table}[htbp]
+\centering
+\caption{Cross-validation and test results for SCAD and MCP (gain relative to the physical baseline).}
+\label{tab:nonconvex_results}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Model & $\gamma$ & $\lambda$ & \shortstack{CV\\RMSE} & \shortstack{Test\\RMSE} & \shortstack{Gain\\(\%)} & \shortstack{Non-zero\\coef.} & \shortstack{Selected\\plants} \\
+\midrule
+SCAD & 3.7 & 0.0014212 & 0.07853 & 0.08845 & 23.50 & 78 & 57 \\
+MCP  & 3   & 0.0047631 & 0.08494 & 0.09137 & 20.98 & 17 & 16 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{BASELINE results/nonconvex_plant_importance_maps.pdf}
+\caption{Plant-level importance maps for SCAD (top) and MCP (bottom). Grey open circles denote plants with all zero coefficients; red filled circles indicate selected plants, scaled by relative importance (sum of absolute standardized coefficients) within each model.}
+\label{fig:nonconvex_plant_maps}
+\end{figure}
+
+Table~\ref{tab:nonconvex_results} reports the results obtained with the two non-convex penalties. Both methods achieve lower prediction accuracy than Lasso, Ridge and Elastic Net, with SCAD obtaining a test RMSE of 0.08845 and MCP of 0.09137. Nevertheless, they still improve upon the physical baseline, reducing its test RMSE by 23.50\% and 20.98\%, respectively. SCAD also performs better than MCP in both cross-validation and test RMSE.
+
+The main difference between these methods concerns
+the degree of sparsity. SCAD retains 78 non-zero
+coefficients across 57 plants, while MCP selects only
+17 coefficients across 16 plants. Thus, both methods
+produce considerably sparser solutions than Lasso
+and Elastic Net, with MCP providing the most restrictive selection. This is also visible in Figure~\ref{fig:nonconvex_plant_maps}, which shows
+the geographical distribution of the selected plants.
+
+\begin{table}[htbp]
+\centering
+\caption{Variable importance for SCAD and MCP (sum of absolute standardized coefficients and relative share), ordered by SCAD importance.}
+\label{tab:nonconvex_var_imp}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{SCAD} & \multicolumn{2}{c}{MCP} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+Variable & Imp. & \% & Imp. & \% \\
+\midrule
+\texttt{RELHUM\_HAG\_2\_M}   & 0.1620 & 20.46 & 0.1169 & 29.59 \\
+\texttt{V\_GVL\_58\_HL\_p1}  & 0.0921 & 11.64 & 0.0540 & 13.67 \\
+\texttt{U\_GVL\_58\_HL\_p1}  & 0.0713 &  9.01 & 0.0590 & 14.93 \\
+\texttt{ASWDIFDS\_SFC\_0\_M} & 0.0641 &  8.09 & 0.0201 &  5.08 \\
+\texttt{U\_GVL\_60\_HL\_p1}  & 0.0600 &  7.58 & 0.0000 &  0.00 \\
+\texttt{V\_GVL\_58\_HL\_m1}  & 0.0565 &  7.14 & 0.0000 &  0.00 \\
+\texttt{U\_GVL\_58\_HL\_m1}  & 0.0546 &  6.89 & 0.0122 &  3.09 \\
+\texttt{V\_GVL\_60\_HL\_p1}  & 0.0532 &  6.72 & 0.0184 &  4.66 \\
+\texttt{U\_GVL\_60\_HL\_m1}  & 0.0490 &  6.18 & 0.0419 & 10.61 \\
+\texttt{V\_GVL\_58\_HL}      & 0.0361 &  4.56 & 0.0127 &  3.22 \\
+\texttt{U\_GVL\_58\_HL}      & 0.0296 &  3.74 & 0.0309 &  7.81 \\
+\texttt{U\_GVL\_60\_HL}      & 0.0218 &  2.76 & 0.0000 &  0.00 \\
+\texttt{V\_GVL\_60\_HL\_m1}  & 0.0159 &  2.01 & 0.0129 &  3.28 \\
+\texttt{T\_HAG\_2\_M}        & 0.0129 &  1.63 & 0.0161 &  4.07 \\
+\texttt{ASWDIRS\_SFC\_0\_M}  & 0.0120 &  1.52 & 0.0000 &  0.00 \\
+\texttt{PS\_SFC\_0\_M}       & 0.0005 &  0.06 & 0.0000 &  0.00 \\
+\texttt{V\_GVL\_60\_HL}      & 0.0001 &  0.01 & 0.0000 &  0.00 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+The variable importance results in Table~\ref{tab:nonconvex_var_imp} show that relative humidity is again the most important predictor,
+accounting for 20.46\% of the total importance for SCAD
+and 29.59\% for MCP. Wind components at hub height,
+particularly those corresponding to the forecast hour
+and the following hour, are also among the most
+important variables. For MCP, the importance is more
+concentrated in a small number of predictors, consistent with its very sparse solution.
+
 \subsection{Group Lasso and Sparse Group Lasso}
 
 \paragraph{Tuning.} Figure~\ref{fig:gl_cv} shows the block CV error along the $\lambda$ grid. For both models the minimum lies inside the grid (step $85$ of $100$ for the group lasso, step $68$ for the sparse group lasso), and the curve is flat around it. For the sparse group lasso the minimum CV RMSE is $0.03949$ for $a = 0.05$, $0.03941$ for $a = 0.25$, $0.03936$ for $a = 0.5$, $0.03929$ for $a = 0.75$ and $0.03930$ for $a = 0.95$, so $a = 0.75$ is selected. The minimum lies inside the grid of $a$ as well, but the five values differ by only about $0.5\%$, so the choice of $a$ matters little. The $\lambda$ values of the two packages are not comparable: \texttt{sparsegl} rescales each column to unit Euclidean norm, so for the same model its $\lambda$ is smaller by a factor of about $\sqrt{n} \approx 92$.
@@ -464,9 +645,9 @@ In this project, we addressed our research question by demonstrating that struct
 \section{Group Member Contributions}
 All group members contributed equally to defining the research question and reviewing the final report. Specifically:
 \begin{itemize}
-    \item \textbf{Gabriel Froli:} Data collection, pre-processing, temporal alignment, and exploratory data analysis.
+    \item \textbf{Gabriel Froli:} Pre-processing, exploratory data analysis and the implementation and the analysis of the  Graph Fused Lasso model.
     \item \textbf{Nicola Menegon:} Pre-processing, part of the exploratory data analysis, and the group lasso and sparse group lasso models.
-    \item \textbf{Member 3 Name:} Construction of the spatial adjacency graph, Fused Lasso implementation, and Test Set evaluation.
+    \item \textbf{Caterina Foschi:} Part of pre-processing, exploratory data analysis and the implementation and analysis of Lasso, Ridge, Elastic Net, SCAD and MCP.
 \end{itemize}
 
 \begin{thebibliography}{9}
@@ -488,6 +669,9 @@ Yang, Y., \& Zou, H. (2015). A fast unified algorithm for solving group-lasso pe
 
 \bibitem{liang2024}
 Liang, X., Cohen, A., Sólon Heinsfeld, A., Pestilli, F., \& McDonald, D. J. (2024). sparsegl: An R package for estimating sparse group lasso. \textit{Journal of Statistical Software}, 110(6), 1--23.
+
+\bibitem{breheny2011}
+  Breheny, P. and Huang, J. (2011). Coordinate descent algorithms for nonconvex penalized regression, with applications to biological feature selection. \textit{Annals of Applied Statistics}, 5, 232–253.
 
 \end{thebibliography}
 
