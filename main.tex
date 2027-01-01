@@ -20,7 +20,7 @@
   \and
   Caterina Foschi \\ \textit{Student ID 2190953}
 }
-\date{\today}
+\date{}
 
 \begin{document}
 
@@ -28,9 +28,7 @@
 
 \begin{abstract}
 \bfseries
-
-TO COMPLETE....\\
-In this project, we consider a dataset consisting of hourly meteorological measurements and power production records from multiple wind plants in order to compare different methods covered in the course "Statistical Methods for High-Dimensional Data". In particular, we investigate the differences in their performance in terms of prediction accuracy, selection of explanatory variables, and ability to account for spatial structure. After preprocessing the data and constructing daily observations, we perform an exploratory data analysis to investigate the characteristics of the dataset, the relationships between meteorological predictors and power production, and the correlation structure among variables. We then implement baseline approaches (Ridge, LASSO and Elastic Net), alongside non-convex penalties (SCAD and MCP) and structured methods (Group LASSO, Sparse Group LASSO and Graph Fused LASSO). Model tuning is performed through k-fold cross-validation... The methods are evaluated in terms of ... and the results were...
+Accurate short-term wind power forecasting is essential for power grid stability, yet it poses significant statistical challenges due to high dimensionality and strong collinearity among meteorological predictors. In this project, we model hourly aggregated wind power generation across $252$ plants in Germany using a penalized linear regression framework. To handle correlated weather variables and exploit the underlying data structure, we compare three complementary families of regularization methods: coefficient-wise penalties (Lasso, Ridge, Elastic Net, SCAD, and MCP), plant-based grouping methods (Group Lasso and Sparse Group Lasso), and a Graph Fused Lasso that incorporates a distance-weighted spatial penalty over a $3$-NN geographic graph. All models are tuned using $5$-fold block cross-validation to preserve temporal autocorrelation and avoid data leakage, with final evaluation performed on a strictly chronological hold-out test set against a physical baseline.
 \end{abstract}
 
 % 1. INTRODUCTION AND RESEARCH QUESTION
@@ -511,6 +509,13 @@ concentrated in a small number of predictors, consistent with its very sparse so
     \label{fig:gl_cv}
 \end{figure}
 
+\begin{figure*}
+    \centering
+    \includegraphics[width=0.75\textwidth]{GL results/gl_site_maps.pdf}
+    \caption{Plants selected at $\lambda_{\min}$ by the group lasso (left) and by the sparse group lasso (right). Point size is proportional to the group norm $\|\hat\beta_g\|_2$; grey circles are the plants that are not selected.}
+    \label{fig:gl_maps}
+\end{figure*}
+
 \paragraph{Test set performance.} Table~\ref{tab:gl_results} reports the results on the test set. At $\lambda_{\min}$ the group lasso has a test RMSE of $0.0456$, $60.6\%$ lower than the physical baseline, with $127$ of the $252$ plants and $2286$ non-zero coefficients. The sparse group lasso reaches $0.0453$ ($-60.9\%$) with $117$ plants and $650$ coefficients. These counts depend on the convergence tolerance of the solvers, so they should be read as approximate. The predictions of the two models have correlation $0.9993$. Compared with the lasso and the Graph Fused Lasso of Section~\ref{sec:gfl_results} (test RMSE $0.04466$ and $0.04461$, with $669$ and $650$ coefficients), the grouped penalties are slightly less accurate on the test set: the group lasso by about $2\%$ and the sparse group lasso by about $1\%$. The CV RMSE values are not directly comparable, because the one of the Graph Fused Lasso is the average of the five fold RMSEs, while here the squared errors of all the folds are pooled before taking the root, which gives a larger value when the folds differ. The group lasso keeps about $3.5$ times more coefficients than these two models, while the sparse group lasso keeps about as many. These differences in test RMSE, $0.0003$ between the two grouped models and at most $0.001$ with respect to the lasso, are small compared with the variation of the test RMSE across months ($0.035$--$0.059$ for the group lasso), so they should not be over-interpreted.
 
 \begin{table}
@@ -533,13 +538,6 @@ concentrated in a small number of predictors, consistent with its very sparse so
 The models improve on the baseline in every month of the test period. The largest errors occur in February and March 2020 (group lasso RMSE $0.0553$ and $0.0589$); February has the highest mean forecast wind speed of the test period ($9.6$~m/s, against $4.6$--$6.9$~m/s in the other months; the $24$ hours of 1 June are counted with May). Splitting the test hours into quartiles of the average wind speed over the plants, the group lasso RMSE grows from $0.024$ in the lowest quartile to $0.064$ in the highest one, against $0.030$ and $0.194$ for the baseline. The residuals change sign with the wind level: on average the model under-predicts in the lowest quartile ($+0.005$) and over-predicts in the others (down to $-0.013$). Figure~\ref{fig:wind_speed_loess} shows that the regional output grows faster than linearly with the average wind speed, roughly like $v^3$, while the power curve of each plant flattens at its rated power, so over the whole range the relation is S-shaped. A linear model in the forecasts cannot follow it everywhere: unlike the single-variable fit of Figure~\ref{fig:wind_speed_loess}, the group lasso over-predicts on average at moderate and high wind in the test period, and $0.7\%$ of its predictions are negative.
 
 \paragraph{Selected plants.} Figure~\ref{fig:gl_maps} shows the selected plants, with point size proportional to the group norm $\|\hat\beta_g\|_2$. The selected plants cover the whole country and are not concentrated in one region. The mean nominal power of the plants selected by the group lasso ($2794$~kW) is close to that of the excluded ones ($2683$~kW). With a median wind speed correlation of $0.887$ between neighbouring plants (Section~\ref{sec:spatial}), the forecasts of one plant carry almost the same information as those of its neighbours. The penalty therefore keeps one plant of a cluster more or less arbitrarily. The two models confirm this: they share $102$ plants, while $25$ are selected only by the group lasso and $15$ only by the sparse group lasso, although their predictions are almost identical. The selection should therefore not be read as the set, or the exact number, of plants that are needed.
-
-\begin{figure}
-    \centering
-    \includegraphics[width=0.8\columnwidth]{GL results/gl_site_maps.pdf}
-    \caption{Plants selected at $\lambda_{\min}$ by the group lasso (top) and by the sparse group lasso (bottom). Point size is proportional to the group norm $\|\hat\beta_g\|_2$; grey circles are the plants that are not selected.}
-    \label{fig:gl_maps}
-\end{figure}
 
 \paragraph{Variables within plants.} The wind speed \texttt{WS\_58\_HL} dominates both models. In the group lasso the sum over the plants of the absolute values of its standardised coefficients is $0.158$, while for each other variable it is at most $0.066$ (relative humidity). In the sparse group lasso the wind speed is non-zero in $97$ of the $117$ selected plants, and each selected plant has on average $12.4$ of its $18$ coefficients set to zero. The variables dropped most often are surface pressure (non-zero in $13$ plants), the zonal wind at 100~m with the $+1$~h lag ($22$), temperature ($25$), and the zonal wind at 100~m at the forecast hour and at 10~m with the $-1$~h lag ($26$ each). The coefficients of the wind components have unstable signs: for example, the sum of the coefficients of \texttt{U\_GVL\_60\_HL} is negative and that of \texttt{U\_GVL\_60\_HL\_m1} positive, and even the wind speed coefficient is negative in $4$ of the $127$ plants of the group lasso. These variables are almost collinear (Section~\ref{sec:collinearity}), so single coefficients should not be interpreted.
 
@@ -629,24 +627,38 @@ To better inspect the effect of the spatial penalty, Figure~\ref{fig:gfl_diff_ma
 \end{figure}
 
 
+\paragraph{Variable Importance.}
+In order to obtain a view of the most important variable predictors across the plants, Figure~\ref{fig:gfl_var_imp} ranks the $18$ local meteorological predictors and the global forecast horizon (\texttt{nwp\_fcst\_horiz\_hours}) using the mean $\ell_1$-norm of standardized coefficients across the $252$ stations, $\text{Imp}_k = \frac{1}{252}\sum_{u=1}^{252} |\hat{\beta}_{u,k}|$. It can be noticed that \texttt{nwp\_fcst\_horiz\_hours} appears with the largest bar ($\approx 0.0018$) simply because it is a single global coefficient, not an average over $252$ plants (many of which have zero weights, thus reducing the overall mean). This does not mean it matters more than the local weather variables overall; rather, it acts as a general correction for the forecast horizon bias.
 
 
+Among the local meteorological variables, the engineered wind speed magnitude \texttt{WS\_58\_HL} clearly ranks first ($\approx 0.00075$--$0.00080$), followed by relative humidity at $2\,\text{m}$ (\texttt{RELHUM\_HAG\_2\_M}, $\approx 0.00035$--$0.00040$). The remaining variables exhibit substantially smaller average weights, with surface pressure (\texttt{PS\_SFC\_0\_M}) and the unlagged wind components \texttt{U\_GVL\_58\_HL} and \texttt{V\_GVL\_58\_HL} at the bottom of the ranking, confirming that the nonlinear wind speed transformation effectively absorbs the primary signal of its constituent components. Across all local predictors, Spatial GFL produces slightly lower mean importances than Pure Lasso due to the additional shrinkage induced by $\lambda_2$. For \texttt{nwp\_fcst\_horiz\_hours}, the coefficient decreases only minimally: since it is excluded from the spatial penalty, this tiny shift is purely an indirect effect of the joint optimization with the regularized weather variables.
 
 
+\begin{figure}
+\centering
+\includegraphics[width=0.9\columnwidth]{GFL results/gfl_variable_importance.pdf}
+\caption{Variable importance ranking comparing Pure Lasso ($\lambda_1 = 2 \times 10^{-4}, \lambda_2 = 0$) and Spatial GFL ($\lambda_1 = 2 \times 10^{-4}, \lambda_2 = 2 \times 10^{-5}$). Values represent the mean $|\hat{\beta}_{\text{std}}|$ over the $252$ stations for the $18$ meteorological variables, and the single $|\hat{\beta}_{\text{std}}|$ for the global \texttt{nwp\_fcst\_horiz\_hours} predictor.}
+\label{fig:gfl_var_imp}
+\end{figure}
 
-% Inserisci qui le due mappe affiancate (p1 + p2) e subito dopo la Difference Map (Spatial GFL - Pure Lasso), spiegando che la scala blu indica lo shrinkage dei picchi locali isolati e quella rossa la ridistribuzione dell'importanza lungo gli archi 3-NN.
+
+\subsection{Discussion}
+...
+
 
 
 % 5. CONCLUSIONS
 \section{Conclusions}\label{sec:conclusions}
-In this project, we addressed our research question by demonstrating that structured penalized regression methods such as Fused Lasso provide an effective framework for high-dimensional environmental data. Incorporating sensor network topology successfully accounts for strong spatial collinearity, improving both forecasting accuracy and model interpretability compared to purely sparse penalties.
+...
+% In this project, we addressed our research question by demonstrating that structured penalized regression methods such as Fused Lasso provide an effective framework for high-dimensional environmental data. Incorporating sensor network topology successfully accounts for strong spatial collinearity, improving both forecasting accuracy and model interpretability compared to purely sparse penalties.
+
 
 % 6. GROUP MEMBER CONTRIBUTIONS
 \section{Group Member Contributions}
 All group members contributed equally to defining the research question and reviewing the final report. Specifically:
 \begin{itemize}
     \item \textbf{Gabriel Froli:} Pre-processing, exploratory data analysis and the implementation and the analysis of the  Graph Fused Lasso model.
-    \item \textbf{Nicola Menegon:} Pre-processing, part of the exploratory data analysis, and the group lasso and sparse group lasso models.
+    \item \textbf{Nicola Menegon:} Pre-processing, part of the exploratory data analysis, and the Group Lasso and Sparse Group Lasso models.
     \item \textbf{Caterina Foschi:} Part of pre-processing, exploratory data analysis and the implementation and analysis of Lasso, Ridge, Elastic Net, SCAD and MCP.
 \end{itemize}
 
